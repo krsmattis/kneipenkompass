@@ -1,5 +1,5 @@
-// Service Worker: hält die App offline startfähig, lädt aber immer zuerst die neueste Version.
-const CACHE = 'kneipenkompass-v3';
+// Service Worker: hält die App offline startfähig, holt aber immer zuerst die neueste Version vom Server.
+const CACHE = 'kneipenkompass-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -12,7 +12,7 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))));
   self.skipWaiting();
 });
 
@@ -25,10 +25,10 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  // Nur eigene Dateien cachen, Kneipen-Daten (OpenStreetMap) immer live holen
+  // Nur eigene Dateien cachen, Kneipen-Daten immer live holen
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-cache' })
       .then((resp) => {
         const copy = resp.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));
