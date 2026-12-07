@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Kneipenkompass">
+<meta name="theme-color" content="#0c2a20">
+<meta name="format-detection" content="telephone=no">
+<title>Kneipenkompass</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand"><span class="clover">☘</span> Kneipenkompass <span class="clover">☘</span></div>
+    <div class="sub" id="statusLine">Sláinte!</div>
+  </header>
+
+  <main>
+    <!-- KOMPASS -->
+    <section id="view-compass" class="view active">
+      <div class="modes" role="tablist">
+        <button class="mode" data-mode="nearest">Nächste</button>
+        <button class="mode" data-mode="beer">Mein Bier</button>
+        <button class="mode" data-mode="favs">Stammkneipen</button>
+      </div>
+
+      <div class="compass-wrap">
+        <svg id="compass" viewBox="0 0 320 320" aria-label="Kompass">
+          <defs>
+            <radialGradient id="brass" cx="35%" cy="28%" r="85%">
+              <stop offset="0" stop-color="#f8e29a"/>
+              <stop offset=".45" stop-color="#c9982e"/>
+              <stop offset="1" stop-color="#5e3f0e"/>
+            </radialGradient>
+            <radialGradient id="face" cx="50%" cy="38%" r="70%">
+              <stop offset="0" stop-color="#fcf5e3"/>
+              <stop offset="1" stop-color="#dfca9b"/>
+            </radialGradient>
+            <linearGradient id="needleGold" x1="0" x2="1" y1="0" y2="0">
+              <stop offset="0" stop-color="#f6d985"/><stop offset=".5" stop-color="#f6d985"/>
+              <stop offset=".5" stop-color="#b07d22"/><stop offset="1" stop-color="#b07d22"/>
+            </linearGradient>
+            <linearGradient id="needleGreen" x1="0" x2="1" y1="0" y2="0">
+              <stop offset="0" stop-color="#2f7d55"/><stop offset=".5" stop-color="#2f7d55"/>
+              <stop offset=".5" stop-color="#174a32"/><stop offset="1" stop-color="#174a32"/>
+            </linearGradient>
+            <filter id="nshadow" x="-50%" y="-50%" width="200%" height="200%">
+              <feDropShadow dx="0" dy="3" stdDeviation="2.5" flood-opacity=".4"/>
+            </filter>
+          </defs>
+
+          <!-- Messinggehäuse -->
+          <circle cx="160" cy="160" r="157" fill="url(#brass)" stroke="#3b2a0a" stroke-width="2"/>
+          <circle cx="160" cy="160" r="146" fill="none" stroke="#7a5716" stroke-width="2" opacity=".7"/>
+          <circle cx="160" cy="160" r="141" fill="#2b1d06" opacity=".55"/>
+          <circle cx="160" cy="160" r="138" fill="url(#face)"/>
+
+          <!-- Drehende Kompassrose -->
+          <g id="dial">
+            <circle cx="160" cy="160" r="96" fill="none" stroke="#1d5a41" stroke-width="1" stroke-dasharray="1.5 4" opacity=".7"/>
+            <circle cx="160" cy="160" r="122" fill="none" stroke="#1d5a41" stroke-width=".8" opacity=".5"/>
+            <g id="rose"></g>
+            <g id="ticks"></g>
+            <g id="labels"></g>
+          </g>
+
+          <!-- Zielnadel -->
+          <g id="needle" filter="url(#nshadow)">
+            <polygon points="160,44 173,160 147,160" fill="url(#needleGold)" stroke="#5e3f0e" stroke-width=".8"/>
+            <polygon points="147,160 173,160 160,262" fill="url(#needleGreen)" stroke="#0b2a1c" stroke-width=".8"/>
+            <text x="160" y="36" font-size="20" text-anchor="middle">🍺</text>
+          </g>
+
+          <!-- Nabe mit Kleeblatt -->
+          <circle cx="160" cy="160" r="17" fill="url(#brass)" stroke="#3b2a0a" stroke-width="1.2"/>
+          <g fill="#1d6b45" transform="translate(160 159)">
+            <circle cx="0" cy="-5" r="4.6"/><circle cx="-4.8" cy="1.6" r="4.6"/><circle cx="4.8" cy="1.6" r="4.6"/>
+            <rect x="-.8" y="2" width="1.6" height="8" rx=".8" transform="rotate(18)"/>
+          </g>
+
+          <!-- Markierung = Blickrichtung Handy -->
+          <polygon points="160,5 151,21 169,21" fill="#a3271f" stroke="#3b0c08" stroke-width="1"/>
+        </svg>
+      </div>
+
+      <div class="target-card" id="targetCard">
+        <div class="t-label" id="tLabel">Ziel</div>
+        <div class="t-name" id="tName">Kompass noch nicht gestartet</div>
+        <div class="t-dist" id="tDist"></div>
+        <div class="t-sub" id="tSub"></div>
+        <div class="chips small" id="tBeers"></div>
+        <div class="t-actions" id="tActions"></div>
+      </div>
+
+      <button id="startBtn" class="primary big">🧭 Kompass starten</button>
+      <div class="hint" id="hint"></div>
+    </section>
+
+    <!-- KNEIPEN -->
+    <section id="view-pubs" class="view">
+      <div class="section-head">
+        <h2>Stammkneipen</h2>
+        <button id="addPubBtn" class="small">+ Hinzufügen</button>
+      </div>
+      <div id="favList" class="list"></div>
+
+      <div class="section-head">
+        <h2>In der Nähe</h2>
+        <button id="refreshBtn" class="small ghost">↻ Neu laden</button>
+      </div>
+      <div id="nearList" class="list"></div>
+      <p class="attrib">Kneipendaten © OpenStreetMap-Mitwirkende (ODbL)</p>
+    </section>
+
+    <!-- BIER -->
+    <section id="view-beer" class="view">
+      <h2>Dein Bier</h2>
+      <p class="lead">Wähl aus, was du am liebsten trinkst. Im Modus <b>Mein Bier</b> zeigt dir der Kompass die nächste Kneipe, in der es eins davon gibt.</p>
+      <div id="beerGroups"></div>
+      <div class="add-row">
+        <input id="customBeer" type="text" placeholder="Eigenes Bier, z. B. Hellers" autocomplete="off">
+        <button id="addBeerBtn" class="small">+ Hinzufügen</button>
+      </div>
+      <details class="info">
+        <summary>Woher weiß die App, wo's welches Bier gibt?</summary>
+        <p><b>1. Deine Einträge</b> bei Stammkneipen: am zuverlässigsten.</p>
+        <p><b>2. OpenStreetMap:</b> Manche Kneipen haben dort hinterlegt, welche Brauerei ausgeschenkt wird.</p>
+        <p><b>3. Der Name:</b> „Gaffel am Dom“ → Gaffel. Irish Pubs → vermutlich Guinness, Kilkenny &amp; Murphy's. Solche Vermutungen sind mit „?“ markiert.</p>
+        <p>Die OpenStreetMap-Angaben sind lückenhaft. Am besten trägst du deine Stammkneipen selbst ein.</p>
+      </details>
+      <details class="info">
+        <summary>Einstellungen</summary>
+        <button id="resetBtn" class="small danger">Alle Daten löschen</button>
+      </details>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button data-view="compass" class="active"><span class="ico">🧭</span><span>Kompass</span></button>
+    <button data-view="pubs"><span class="ico">🍻</span><span>Kneipen</span></button>
+    <button data-view="beer"><span class="ico">🍺</span><span>Bier</span></button>
+  </nav>
+</div>
+
+<div id="sheet" class="sheet hidden">
+  <div class="sheet-backdrop" id="sheetBackdrop"></div>
+  <div class="sheet-panel">
+    <div class="sheet-grip"></div>
+    <div id="sheetBody"></div>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
