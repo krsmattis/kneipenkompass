@@ -53,7 +53,8 @@ const KIND = { pub: 'Kneipe', bar: 'Bar', biergarten: 'Biergarten' };
 
 const OVERPASS = [
   'https://overpass-api.de/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.openstreetmap.fr/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
 ];
 
 /* ---------- Zustand ---------- */
@@ -224,7 +225,7 @@ function updateTarget() {
           if (!pool.length) reason = fetching ? 'loading' : 'nobeermatch';
         }
       } else if (!pool.length) {
-        reason = fetching ? 'loading' : 'none';
+        reason = fetching ? 'loading' : (lastFetchError ? 'neterr' : 'none');
       }
       if (pool.length) {
         pool.sort((a, b) => a.dist - b.dist);
@@ -390,68 +391,119 @@ document.addEventListener('visibilitychange', () => {
 const KEEP_TAGS = ['amenity', 'brewery', 'brewery:note', 'drink:beer', 'cuisine', 'description',
   'addr:street', 'addr:housenumber', 'addr:city', 'opening_hours', 'website'];
 
+function timedFetch(url, opts, ms) {
+  const ctrl = new AbortController();
+  const to = setTimeout(() => ctrl.abort(), ms);
+  return fetch(url, Object.assign({}, opts, { signal: ctrl.signal })).finally(() => clearTimeout(to));
+}
+
+// Quelle 1: Overpass (komplette OSM-Daten inkl. Brauerei). Alle Server parallel, der erste gültige gewinnt.
 async function overpass(p, radius) {
-  const q = `[out:json][timeout:25];nwr["amenity"~"^(pub|bar|biergarten)$"](around:${radius},${p.lat.toFixed(5)},${p.lon.toFixed(5)});out center tags;`;
-  let lastErr;
-  for (const url of OVERPASS) {
-    const ctrl = new AbortController();
-    const to = setTimeout(() => ctrl.abort(), 25000);
-    try {
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: 'data=' + encodeURIComponent(q),
-        signal: ctrl.signal,
-      });
-      if (!resp.ok) throw new Error('HTTP ' + resp.status);
-      const j = await resp.json();
-      return (j.elements || []).map((el) => {
-        const tags = {};
-        for (const k of KEEP_TAGS) if (el.tags && el.tags[k]) tags[k] = el.tags[k];
-        return {
-          id: el.type + '/' + el.id,
-          name: (el.tags && el.tags.name) || '',
-          lat: el.lat != null ? el.lat : el.center && el.center.lat,
-          lon: el.lon != null ? el.lon : el.center && el.center.lon,
-          tags,
-        };
-      }).filter((x) => x.lat != null && x.lon != null);
-    } catch (e) {
-      lastErr = e;
-    } finally {
-      clearTimeout(to);
-    }
+  const q = `[out:json][timeout:20];nwr["amenity"~"^(pub|bar|biergarten)$"](around:${radius},${p.lat.toFixed(5)},${p.lon.toFixed(5)});out center tags;`;
+  const tryOne = async (url) => {
+    const resp = await timedFetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'data=' + encodeURIComponent(q),
+    }, 25000);
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const j = JSON.parse(await resp.text());
+    if (!Array.isArray(j.elements)) throw new Error('keine Daten');
+    if (j.remark && /error|timed out/i.test(j.remark)) throw new Error(j.remark);
+    return j.elements.map((el) => {
+      const tags = {};
+      for (const k of KEEP_TAGS) if (el.tags && el.tags[k]) tags[k] = el.tags[k];
+      return {
+        id: el.type + '/' + el.id,
+        name: (el.tags && el.tags.name) || '',
+        lat: el.lat != null ? el.lat : el.center && el.center.lat,
+        lon: el.lon != null ? el.lon : el.center && el.center.lon,
+        tags,
+      };
+    }).filter((x) => x.lat != null && x.lon != null);
+  };
+  return Promise.any(OVERPASS.map(tryOne));
+}
+
+// Quelle 2: Photon (komoot), schnell und robust, aber ohne Brauerei-Angaben
+const PHOTON_TYPES = { N: 'node', W: 'way', R: 'relation' };
+async function photon(p, radiusKm) {
+  const url = `https://photon.komoot.io/reverse?lat=${p.lat.toFixed(5)}&lon=${p.lon.toFixed(5)}&radius=${radiusKm}&limit=50` +
+    '&osm_tag=amenity:pub&osm_tag=amenity:bar&osm_tag=amenity:biergarten';
+  const resp = await timedFetch(url, {}, 12000);
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  const j = await resp.json();
+  return (j.features || []).map((f) => {
+    const pr = f.properties || {};
+    const tags = { amenity: pr.osm_value };
+    if (pr.street) tags['addr:street'] = pr.street;
+    if (pr.housenumber) tags['addr:housenumber'] = pr.housenumber;
+    if (pr.city) tags['addr:city'] = pr.city;
+    const c = (f.geometry && f.geometry.coordinates) || [];
+    return { id: (PHOTON_TYPES[pr.osm_type] || 'node') + '/' + pr.osm_id, name: pr.name || '', lat: c[1], lon: c[0], tags };
+  }).filter((x) => KIND[x.tags.amenity] && isFinite(x.lat) && isFinite(x.lon));
+}
+
+function mergePubs(...lists) {
+  const m = new Map();
+  for (const list of lists) for (const p of list || []) {
+    const old = m.get(p.id);
+    m.set(p.id, old ? { ...old, ...p, name: p.name || old.name, tags: { ...old.tags, ...p.tags } } : p);
   }
-  throw lastErr || new Error('Overpass nicht erreichbar');
+  return [...m.values()];
+}
+
+let lastFetchError = '';
+function applyPubs(list, center) {
+  pubs = list;
+  pubCache = { lat: center.lat, lon: center.lon, t: Date.now(), pubs: list };
+  savePubs();
+  lastFetchError = '';
+  updateTarget();
+  renderStatus();
+  if (activeView === 'pubs') renderPubs();
 }
 
 async function maybeFetch(force) {
   if (!pos || fetching) return;
   if (!force) {
-    if (Date.now() - lastFetchFail < 30000) return;
-    if (pubCache && distance(pos, pubCache) < 800 && Date.now() - pubCache.t < 30 * 60e3) return;
+    if (Date.now() - lastFetchFail < 20000) return;
+    if (pubCache && pubCache.pubs && pubCache.pubs.length && distance(pos, pubCache) < 800 &&
+        Date.now() - pubCache.t < 30 * 60e3) return;
   }
+  const center = { lat: pos.lat, lon: pos.lon };
   fetching = true;
   renderStatus();
   updateTarget();
-  try {
-    let radius = 3000;
-    let res = await overpass(pos, radius);
-    if (res.length < 5) { radius = 8000; res = await overpass(pos, radius); }
-    pubs = res;
-    pubCache = { lat: pos.lat, lon: pos.lon, t: Date.now(), radius, pubs: res };
-    savePubs();
-    if (force) toast(res.length + ' Kneipen & Bars gefunden 🍻');
-  } catch (e) {
+  if (activeView === 'pubs') renderPubs();
+
+  let ph = null, ov = null;
+  const phP = photon(center, 3)
+    .then(async (r) => (r.length >= 5 ? r : mergePubs(r, await photon(center, 10).catch(() => []))))
+    .then((r) => { ph = r; if (r.length) applyPubs(mergePubs(r, ov), center); })
+    .catch(() => {});
+  const ovP = overpass(center, 3000)
+    .then(async (r) => (r.length >= 5 ? r : overpass(center, 8000).catch(() => r)))
+    .then((r) => { ov = r; if (r.length || !ph) applyPubs(mergePubs(ph, r), center); })
+    .catch(() => {});
+  await Promise.all([phP, ovP]);
+  fetching = false;
+
+  if (ph || ov) {
+    if (!(ph && ph.length) && !(ov && ov.length)) applyPubs([], center);
+    else if (force) toast(pubs.length + ' Kneipen & Bars gefunden 🍻');
+  } else {
     lastFetchFail = Date.now();
-    toast('Kneipensuche fehlgeschlagen. Kein Netz? Ich versuch’s gleich nochmal.');
-  } finally {
-    fetching = false;
-    updateTarget();
-    renderStatus();
-    if (activeView === 'pubs') renderPubs();
+    lastFetchError = navigator.onLine === false
+      ? 'Kein Internet. Ich versuch’s gleich nochmal.'
+      : 'Kneipen-Server gerade nicht erreichbar. Neuer Versuch in 20 Sekunden.';
+    if (!pubs.length || force) toast(lastFetchError);
   }
+  updateTarget();
+  renderStatus();
+  if (activeView === 'pubs') renderPubs();
 }
+setInterval(() => { if (pos && !fetching && (!pubs.length || lastFetchError)) maybeFetch(); }, 20000);
 
 async function nominatim(q) {
   const params = new URLSearchParams({ q, format: 'jsonv2', limit: '8', 'accept-language': 'de' });
@@ -535,6 +587,7 @@ const REASON_TEXT = {
   nopos: 'Suche deinen Standort …',
   loading: 'Suche Kneipen in der Nähe …',
   none: 'Keine Kneipe im Umkreis. Durststrecke!',
+  neterr: 'Kneipen-Server nicht erreichbar, neuer Versuch läuft',
   nofavs: 'Noch keine Stammkneipen',
   nobeer: 'Noch kein Lieblingsbier gewählt',
   nobeermatch: 'Dein Bier ist hier nicht bekannt',
@@ -645,6 +698,7 @@ function renderPubs() {
   let emptyText = 'Keine Kneipen gefunden.';
   if (!pos && !pubs.length) emptyText = 'Starte zuerst den Kompass, damit ich weiß, wo du bist.';
   else if (fetching) emptyText = 'Suche Kneipen in der Nähe …';
+  else if (lastFetchError) emptyText = lastFetchError;
   nearList.replaceChildren(...(near.length ? near.map(pubRow) : [h('div', { class: 'empty' }, emptyText)]));
 }
 

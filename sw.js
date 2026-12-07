@@ -1,5 +1,5 @@
 // Service Worker: hält die App offline startfähig, lädt aber immer zuerst die neueste Version.
-const CACHE = 'kneipenkompass-v2';
+const CACHE = 'kneipenkompass-v3';
 const ASSETS = [
   './',
   './index.html',
